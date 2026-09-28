@@ -1116,18 +1116,7 @@ async def create_one_time_checkout(
             coupon_code == "JHONATAS30"
             and normalized_slug == "hardt-meet"
         ):
-            discount_rate = Decimal("0.2859")
-
-            checkout_amount = (
-                base_amount
-                * (
-                    Decimal("1")
-                    - discount_rate
-                )
-            ).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
-            )
+            checkout_amount = Decimal("99.90")
 
             applied_coupon = coupon_code
 
