@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.asaas.client import (
     AsaasError,
-    asaas_client,
+    get_asaas_smm_client,
 )
 from app.billing.services import ensure_asaas_customer
 from app.users.models import User
@@ -89,6 +89,7 @@ async def create_pix_topup(
             user,
             cpf_cnpj=clean_cpf_cnpj,
             mobile_phone=clean_mobile_phone,
+            client=get_asaas_smm_client(),
         )
 
     external_reference = (
@@ -112,7 +113,7 @@ async def create_pix_topup(
     db.flush()
 
     try:
-        payment = await asaas_client.post(
+        payment = await get_asaas_smm_client().post(
             "/payments",
             json={
                 "customer": user.asaas_customer_id,
@@ -134,7 +135,7 @@ async def create_pix_topup(
                 "Asaas não retornou o ID da cobrança."
             )
 
-        pix = await asaas_client.get(
+        pix = await get_asaas_smm_client().get(
             f"/payments/{payment_id}/pixQrCode"
         )
 
@@ -330,7 +331,7 @@ async def reconcile_wallet_topup(
         )
 
     try:
-        payment = await asaas_client.get(
+        payment = await get_asaas_smm_client().get(
             f"/payments/{payment_id}"
         )
     except AsaasError as exc:

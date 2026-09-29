@@ -21,15 +21,27 @@ class AsaasError(RuntimeError):
 
 
 class AsaasClient:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        api_key_name: str = "ASAAS_API_KEY",
+    ) -> None:
         self.base_url = (
-            settings.asaas_base_url.rstrip("/")
+            base_url
+            or settings.asaas_base_url
+        ).rstrip("/")
+
+        self.api_key = (
+            api_key
+            if api_key is not None
+            else settings.asaas_api_key
         )
-        self.api_key = settings.asaas_api_key
 
         if not self.api_key:
             raise AsaasError(
-                "ASAAS_API_KEY não configurada."
+                f"{api_key_name} não configurada."
             )
 
     def _headers(self) -> dict[str, str]:
@@ -110,3 +122,16 @@ class AsaasClient:
 
 
 asaas_client = AsaasClient()
+
+def get_asaas_smm_client() -> AsaasClient:
+    """
+    Cliente exclusivo do Hardt SMM.
+
+    Não utiliza ASAAS_API_KEY global.
+    """
+    return AsaasClient(
+        base_url=settings.asaas_smm_base_url,
+        api_key=settings.asaas_smm_api_key,
+        api_key_name="ASAAS_SMM_API_KEY",
+    )
+

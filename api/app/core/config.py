@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     asaas_api_key: str = ""
     asaas_webhook_token: str = ""
 
+    # Hardt SMM — Asaas isolado
+    asaas_smm_environment: str = "production"
+    asaas_smm_base_url: str = "https://api.asaas.com/v3"
+    asaas_smm_api_key: str = ""
+
     frontend_url: str = "http://localhost:3000"
 
     # Argos local worker
@@ -21,7 +26,7 @@ class Settings(BaseSettings):
 
     # Regra comercial:
     # preço Hardt = custo JAP * multiplicador.
-    jap_markup_multiplier: float = 2.0
+    jap_markup_multiplier: float = 2.5
     smm_usd_brl_rate: float = 0.0
 
     # HardtSMS / SMS24h

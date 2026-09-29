@@ -205,12 +205,15 @@ async def ensure_asaas_customer(
     *,
     cpf_cnpj: str,
     mobile_phone: str,
+    client=None,
 ) -> str:
+    client = client or asaas_client
+
     if user.asaas_customer_id:
         return user.asaas_customer_id
 
     try:
-        result = await asaas_client.post(
+        result = await client.post(
             "/customers",
             json={
                 "name": user.name,
