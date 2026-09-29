@@ -779,6 +779,18 @@ def sync_smm_order(
             "cancelled",
             "refunded",
         }:
+            credit(
+                db,
+                user_id=user_id,
+                amount=order.amount_brl,
+                reference=f"smm-refund:{purchase.id}",
+                description=(
+                    "Estorno automático Hardt SMM "
+                    "por cancelamento/refund do provider"
+                ),
+                product_code="hardt-smm",
+            )
+
             purchase.status = "failed"
 
         else:
