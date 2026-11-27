@@ -1,4 +1,7 @@
 from functools import lru_cache
+from urllib.parse import urlsplit
+
+from pydantic import SecretStr, field_validator
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,9 +19,19 @@ class Settings(BaseSettings):
     asaas_smm_api_key: str = ""
 
     frontend_url: str = "http://localhost:3000"
+    cors_allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+        "http://localhost:3002",
+        "https://hardt-admin.vercel.app",
+        "https://portal.hardtsystems.com",
+    ]
 
     # Argos local worker
     argos_worker_token: str = ""
+    argos_cloudflare_api_token: SecretStr | None = None
 
     # Hardt SMM / JustAnotherPanel
     jap_api_url: str = "https://justanotherpanel.com/api/v2"
@@ -58,6 +71,19 @@ class Settings(BaseSettings):
     license_encryption_key: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def validate_cors_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            parts = urlsplit(origin)
+            valid_scheme = parts.scheme == "https" or (
+                parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
+            )
+            if (not valid_scheme or not parts.hostname or parts.path or parts.query or parts.fragment
+                    or parts.username is not None or "*" in origin):
+                raise ValueError("CORS origins must be exact HTTPS origins or local HTTP origins.")
+        return origins
 
     model_config = SettingsConfigDict(
         env_file=".env",

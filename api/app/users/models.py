@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, String
+from sqlalchemy import Boolean, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import BaseModel
@@ -42,6 +42,10 @@ class User(BaseModel):
         nullable=False,
     )
 
+
+    can_operate_argos_domains: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(),
+    )
 
     asaas_customer_id: Mapped[str | None] = mapped_column(
         String(80),

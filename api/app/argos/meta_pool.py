@@ -80,7 +80,7 @@ def add_meta_profile(
     payload: dict[str, Any],
     allocation_order: int,
     facebook_id: str | None = None,
-    capacity: int = 1,
+    capacity: int = 2,
     notes: str | None = None,
 ) -> ArgosMetaProfile:
     label = str(label or "").strip()

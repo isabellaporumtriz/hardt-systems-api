@@ -14,6 +14,48 @@ class OperationCreateRequest(BaseModel):
     )
 
 
+class MetaVerificationTagRequest(BaseModel):
+
+    meta_tag: str = Field(
+        min_length=1,
+        max_length=1000,
+    )
+
+
+class MetaVerificationTagResponse(BaseModel):
+
+    operation_id: UUID
+    domain: str
+    site_url: str
+
+    published: bool
+    publicly_verified: bool
+    replaced_existing: bool
+
+    published_at: str
+
+
+class FinalizeOperationRequest(BaseModel):
+
+    business_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+
+    profile_login: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=320,
+    )
+
+    message_capacity: int | None = Field(
+        default=None,
+        ge=1,
+        le=1000000000,
+    )
+
+
 class OperationResponse(BaseModel):
 
     id: UUID
@@ -28,6 +70,7 @@ class OperationResponse(BaseModel):
 
     domain: str | None
     site_url: str | None
+    institutional_email: str | None
     business_id: str | None
 
     last_message: str | None
@@ -251,3 +294,14 @@ class WorkerFailRequest(BaseModel):
         min_length=1,
         max_length=5000,
     )
+
+
+class ArgosCnpjBatchCurrentResponse(
+    ArgosCnpjBatchResponse
+):
+    object_key: str | None = None
+
+    pending_count: int
+    processing_count: int
+    completed_count: int
+    failed_count: int

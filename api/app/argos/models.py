@@ -69,6 +69,19 @@ class ArgosOperation(BaseModel):
         nullable=True,
     )
 
+    @property
+    def institutional_email(
+        self,
+    ) -> str | None:
+        domain = str(
+            self.domain or ""
+        ).strip().lower()
+
+        if not domain:
+            return None
+
+        return "contato@" + domain
+
     last_message: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -407,6 +420,68 @@ class ArgosJob(BaseModel):
 
 
 
+class ArgosControlJob(BaseModel):
+    """
+    Job global do control plane do Argos.
+
+    Diferente de ArgosJob, NÃO pertence
+    a uma empresa/operação específica.
+    """
+
+    __tablename__ = "argos_control_jobs"
+
+    action: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        index=True,
+    )
+
+    profile_ref: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+        index=True,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="queued",
+        server_default="queued",
+        index=True,
+    )
+
+    payload: Mapped[dict] = mapped_column(
+        JSON,
+        nullable=False,
+        default=dict,
+    )
+
+    result: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    worker_id: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+    )
+
+    claimed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+
 class ArgosMetaProfile(BaseModel):
     """
     Perfil Meta interno do Argos.
@@ -420,6 +495,11 @@ class ArgosMetaProfile(BaseModel):
     label: Mapped[str] = mapped_column(
         String(180),
         nullable=False,
+    )
+
+    display_name: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
     )
 
     facebook_id: Mapped[str | None] = mapped_column(
@@ -539,6 +619,275 @@ class ArgosMetaAssignment(BaseModel):
 
     business_id: Mapped[str | None] = mapped_column(
         String(120),
+        nullable=True,
+    )
+
+    last_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+
+
+# =====================================================================
+# ARGOS_IPROYAL_PURCHASE_JOURNAL_V1
+#
+# Journal durável da operação cobrável de proxy IPRoyal.
+#
+# Objetivo:
+# - existir ANTES de qualquer POST cobrável;
+# - 1 compra por operation_id;
+# - 1 compra por profile_ref;
+# - provider_order_id único quando conhecido;
+# - permitir STOP seguro em estado uncertain;
+# - nunca armazenar credenciais do proxy em claro.
+#
+# Estados previstos:
+# prepared
+# posting
+# confirmed
+# persisted
+# adspower_queued
+# uncertain
+# failed
+# =====================================================================
+
+
+class ArgosProxyPurchaseJournal(BaseModel):
+    __tablename__ = "argos_proxy_purchase_journals"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "operation_id",
+            name=(
+                "uq_argos_proxy_purchase_journal_"
+                "operation_id"
+            ),
+        ),
+        UniqueConstraint(
+            "profile_ref",
+            name=(
+                "uq_argos_proxy_purchase_journal_"
+                "profile_ref"
+            ),
+        ),
+        UniqueConstraint(
+            "provider_order_id",
+            name=(
+                "uq_argos_proxy_purchase_journal_"
+                "provider_order_id"
+            ),
+        ),
+    )
+
+    operation_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            "argos_operations.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    profile_ref: Mapped[str] = mapped_column(
+        String(180),
+        ForeignKey(
+            "argos_meta_profiles.profile_ref",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    provider: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="iproyal",
+        server_default="iproyal",
+        index=True,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="prepared",
+        server_default="prepared",
+        index=True,
+    )
+
+    requested_city: Mapped[str] = mapped_column(
+        String(180),
+        nullable=False,
+    )
+
+    requested_state: Mapped[str] = mapped_column(
+        String(10),
+        nullable=False,
+    )
+
+    resolved_city: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+    )
+
+    resolved_state: Mapped[str | None] = mapped_column(
+        String(10),
+        nullable=True,
+    )
+
+    geo_match: Mapped[str | None] = mapped_column(
+        String(40),
+        nullable=True,
+        index=True,
+    )
+
+    location_id: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+
+    location_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    location_path: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+    )
+
+    price_usd: Mapped[str | None] = mapped_column(
+        String(40),
+        nullable=True,
+    )
+
+    provider_order_id: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+        index=True,
+    )
+
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    posting_started_at: Mapped[
+        datetime | None
+    ] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    confirmed_at: Mapped[
+        datetime | None
+    ] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    persisted_at: Mapped[
+        datetime | None
+    ] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    adspower_queued_at: Mapped[
+        datetime | None
+    ] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    uncertain_at: Mapped[
+        datetime | None
+    ] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    last_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+
+
+# =====================================================================
+# ARGOS_PROXY_POOL_V1
+# Pool persistente de proxies do Argos.
+#
+# Credenciais NÃO são armazenadas em colunas abertas.
+# username/password ficam exclusivamente no encrypted_payload,
+# usando o mesmo mecanismo criptográfico dos perfis Meta.
+# =====================================================================
+
+class ArgosProxy(BaseModel):
+    __tablename__ = "argos_proxies"
+
+    provider: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="iproyal",
+        server_default="iproyal",
+        index=True,
+    )
+
+    protocol: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="http",
+        server_default="http",
+    )
+
+    host: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        index=True,
+    )
+
+    port: Mapped[str] = mapped_column(
+        String(10),
+        nullable=False,
+    )
+
+    country: Mapped[str] = mapped_column(
+        String(10),
+        nullable=False,
+        default="BR",
+        server_default="BR",
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="available",
+        server_default="available",
+        index=True,
+    )
+
+    assigned_profile_ref: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+        index=True,
+    )
+
+    adspower_proxy_id: Mapped[str | None] = mapped_column(
+        String(180),
+        nullable=True,
+        index=True,
+    )
+
+    encrypted_payload: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    assigned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
 

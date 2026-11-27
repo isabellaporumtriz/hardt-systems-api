@@ -6,8 +6,19 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 from app.admin.routes import router as admin_router
+from app.core.config import settings
 from app.argos.admin_routes import router as argos_admin_router
+from app.argos.domain_only_routes import router as argos_domain_only_router
 from app.argos.worker_routes import router as argos_worker_router
+from app.argos.control_admin_routes import (
+    router as argos_control_admin_router,
+)
+from app.argos.control_worker_routes import (
+    router as argos_control_worker_router,
+)
+from app.argos.company_intake_worker_routes import (
+    router as argos_company_intake_worker_router,
+)
 from app.auth.routes import router as auth_router
 from app.finance.routes import router as finance_router
 from app.licenses.routes import router as licenses_router
@@ -46,12 +57,7 @@ app.include_router(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://hardt-admin.vercel.app",
-        "https://portal.hardtsystems.com",
-    ],
+    allow_origins=settings.cors_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -89,6 +95,8 @@ app.include_router(
     prefix="/api/v1",
 )
 
+app.include_router(argos_domain_only_router, prefix="/api/v1")
+
 app.include_router(
     argos_admin_router,
     prefix="/api/v1",
@@ -96,6 +104,21 @@ app.include_router(
 
 app.include_router(
     argos_worker_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    argos_control_admin_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    argos_control_worker_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    argos_company_intake_worker_router,
     prefix="/api/v1",
 )
 

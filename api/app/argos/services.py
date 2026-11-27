@@ -49,6 +49,10 @@ ACTION_LOGIN_META = (
     "LOGIN_META"
 )
 
+ACTION_CREATE_BUSINESS = (
+    "CREATE_BUSINESS"
+)
+
 ACTION_META_DOMAIN = (
     "META_DOMAIN"
 )
@@ -57,14 +61,20 @@ ACTION_BUSINESS_INFO = (
     "BUSINESS_INFO"
 )
 
+ACTION_WABA = (
+    "WABA"
+)
+
 SUPPORTED_ACTIONS = {
     ACTION_BUY_DOMAIN,
     ACTION_ALLOCATE_SUBDOMAIN,
     ACTION_CREATE_LANDING_PAGE,
     ACTION_RECONCILE_LEGACY,
     ACTION_LOGIN_META,
+    ACTION_CREATE_BUSINESS,
     ACTION_META_DOMAIN,
     ACTION_BUSINESS_INFO,
+    ACTION_WABA,
 }
 
 
@@ -172,10 +182,86 @@ def make_pool_domain_candidates(
                 root
             )
 
+    # ARGOS_NEW_COMPANY_DEDICATED_DOMAIN_V1
+    #
+    # Um BUY_DOMAIN queued/running já reservou logicamente
+    # o root selecionado para aquela operação.
+    #
+    # Enquanto a compra está pendente, esse root não pode
+    # ser oferecido a outra empresa.
+    pending_domain_jobs = db.scalars(
+        select(
+            ArgosJob
+        ).where(
+            ArgosJob.action
+            == ACTION_BUY_DOMAIN,
+            ArgosJob.status.in_(
+                [
+                    "queued",
+                    "running",
+                ]
+            ),
+        )
+    )
+
+    for pending_job in pending_domain_jobs:
+        payload = (
+            pending_job.payload
+            if isinstance(
+                pending_job.payload,
+                dict,
+            )
+            else {}
+        )
+
+        selected = str(
+            payload.get(
+                "selected_domain"
+            )
+            or ""
+        ).strip().lower().rstrip(".")
+
+        if selected:
+            root = (
+                root_domain_from_hostname(
+                    selected
+                )
+                or selected
+            )
+
+            used_roots.add(
+                root
+            )
+
+    # Roots confirmados como indisponíveis no
+    # Cloudflare Registrar em 2026-08-31.
+    #
+    # Mantemos esses roots em POOL_ROOT_CANDIDATES
+    # para reconhecer domínios/subdomínios antigos,
+    # mas eles não podem ser oferecidos para uma
+    # nova compra.
+    unavailable_for_purchase = {
+        "escalaforte.com",
+        "empresaemescala.com",
+        "escaladeempresa.com",
+        "empresaforte.com",
+        "empresagrande.com",
+        "centraldeempresas.com",
+        "centralempresarial.com",
+        "redeempresarial.com",
+        "baseempresarial.com",
+        "negocioemescala.com",
+        "escalanegocios.com",
+        "negocioforte.com",
+    }
+
     candidates = [
         root
         for root in POOL_ROOT_CANDIDATES
-        if root not in used_roots
+        if (
+            root not in used_roots
+            and root not in unavailable_for_purchase
+        )
     ]
 
     if not candidates:
@@ -265,6 +351,77 @@ def create_operation(
     db.refresh(operation)
 
     return operation
+
+
+# =====================================================================
+# ARGOS_NEW_COMPANY_DEDICATED_DOMAIN_V1
+# =====================================================================
+
+def create_new_company_domain_job(
+    db: Session,
+    *,
+    operation: ArgosOperation,
+) -> ArgosJob:
+    """
+    Handoff canônico de domínio para empresas novas.
+
+    Sempre:
+        BUY_DOMAIN -> root dedicado.
+
+    Nunca:
+        ALLOCATE_SUBDOMAIN.
+
+    Fail-closed financeiro:
+    se a operação já possui QUALQUER BUY_DOMAIN,
+    não cria automaticamente uma segunda tentativa.
+    """
+
+    existing = db.scalar(
+        select(
+            ArgosJob
+        )
+        .where(
+            ArgosJob.operation_id
+            == operation.id,
+            ArgosJob.action
+            == ACTION_BUY_DOMAIN,
+        )
+        .order_by(
+            ArgosJob.created_at.desc()
+        )
+        .limit(1)
+    )
+
+    if existing is not None:
+        return existing
+
+    candidates = (
+        make_pool_domain_candidates(
+            db
+        )
+    )
+
+    if not candidates:
+        raise RuntimeError(
+            "NEW_COMPANY_DOMAIN_CANDIDATE_REQUIRED"
+        )
+
+    selected_domain = str(
+        candidates[0]
+        or ""
+    ).strip().lower().rstrip(".")
+
+    if not selected_domain:
+        raise RuntimeError(
+            "NEW_COMPANY_SELECTED_DOMAIN_EMPTY"
+        )
+
+    return create_job(
+        db,
+        operation=operation,
+        action=ACTION_BUY_DOMAIN,
+        selected_domain=selected_domain,
+    )
 
 
 def create_job(
@@ -380,7 +537,20 @@ def create_job(
                 "DOMAIN_REQUIRED_BEFORE_LANDING_PAGE"
             )
 
-        if operation.site_url:
+        landing_succeeded = db.scalar(
+            select(ArgosJob.id)
+            .where(
+                ArgosJob.operation_id
+                == operation.id,
+                ArgosJob.action
+                == ACTION_CREATE_LANDING_PAGE,
+                ArgosJob.status
+                == "succeeded",
+            )
+            .limit(1)
+        )
+
+        if landing_succeeded:
             raise RuntimeError(
                 "LANDING_PAGE_ALREADY_COMPLETE"
             )
@@ -428,6 +598,69 @@ def create_job(
         if meta_profile is None:
             raise RuntimeError(
                 "META_PROFILE_NOT_FOUND"
+            )
+
+    if (
+        normalized
+        == ACTION_CREATE_BUSINESS
+    ):
+        if (
+            operation.current_step
+            != "META_LOGGED_IN"
+        ):
+            raise RuntimeError(
+                "META_LOGIN_REQUIRED_BEFORE_BUSINESS"
+            )
+
+        if str(
+            operation.business_id
+            or ""
+        ).strip():
+            raise RuntimeError(
+                "BUSINESS_ALREADY_COMPLETE"
+            )
+
+        meta_assignment = db.scalar(
+            select(
+                ArgosMetaAssignment
+            )
+            .where(
+                ArgosMetaAssignment.operation_id
+                == operation.id,
+                ArgosMetaAssignment.status
+                == "assigned",
+            )
+            .order_by(
+                ArgosMetaAssignment
+                .login_completed_at
+                .desc()
+            )
+            .limit(1)
+        )
+
+        if meta_assignment is None:
+            raise RuntimeError(
+                "META_ASSIGNMENT_REQUIRED_BEFORE_BUSINESS"
+            )
+
+        meta_profile = db.get(
+            ArgosMetaProfile,
+            meta_assignment.meta_profile_id,
+        )
+
+        if meta_profile is None:
+            raise RuntimeError(
+                "META_PROFILE_NOT_FOUND"
+            )
+
+        profile_ref = str(
+            meta_profile.profile_ref
+            or ""
+        ).strip()
+
+        if not profile_ref:
+            raise RuntimeError(
+                "META_PROFILE_REF_MISSING"
             )
 
     if (
@@ -555,13 +788,46 @@ def create_job(
             or ""
         ).strip()
 
+        site_storage = (
+            landing_result.get(
+                "site_storage"
+            )
+            or {}
+        )
+
+        r2_verified = (
+            isinstance(
+                site_storage,
+                dict,
+            )
+            and site_storage.get(
+                "verified"
+            )
+            is True
+        )
+
         if (
             not site_dir
-            or not pages_project
+            or (
+                not pages_project
+                and not r2_verified
+            )
         ):
             raise RuntimeError(
                 "LANDING_DEPLOYMENT_CONTEXT_MISSING"
             )
+
+        # Compatibilidade com o contrato legado
+        # do META_DOMAIN.
+        #
+        # O Agent ainda espera um pages_project
+        # não vazio, embora o novo hosting seja R2.
+        # O motor de domínio não depende dele.
+        if (
+            not pages_project
+            and r2_verified
+        ):
+            pages_project = "r2"
 
     if (
         normalized
@@ -631,15 +897,112 @@ def create_job(
                 "META_PROFILE_REF_MISSING"
             )
 
-    if normalized in {
-        ACTION_ALLOCATE_SUBDOMAIN,
-        ACTION_BUY_DOMAIN,
-    }:
+    if normalized == ACTION_ALLOCATE_SUBDOMAIN:
         operation.domain_candidates = (
             make_pool_domain_candidates(
                 db
             )
         )
+
+    elif normalized == ACTION_BUY_DOMAIN:
+        current_candidates = [
+            str(candidate).strip().lower()
+            for candidate in (
+                operation.domain_candidates
+                or []
+            )
+            if str(candidate).strip()
+        ]
+
+        selected_for_job = str(
+            selected_domain or ""
+        ).strip().lower()
+
+        # Cartao PJ / auto-domain may already have resolved
+        # company-specific candidates. Preserve them when
+        # selected_domain belongs to that exact candidate set.
+        #
+        # Legacy callers still fall back to the canonical
+        # generic pool when their selected domain is not yet
+        # represented in operation.domain_candidates.
+        if (
+            selected_for_job
+            and selected_for_job
+            not in current_candidates
+        ):
+            operation.domain_candidates = (
+                make_pool_domain_candidates(
+                    db
+                )
+            )
+
+
+    if (
+        normalized
+        == ACTION_WABA
+    ):
+        if (
+            operation.current_step
+            != "BUSINESS_INFO_COMPLETE"
+        ):
+            raise RuntimeError(
+                "BUSINESS_INFO_REQUIRED_BEFORE_WABA"
+            )
+
+        business_id = str(
+            operation.business_id
+            or ""
+        ).strip()
+
+        if not business_id:
+            raise RuntimeError(
+                "BUSINESS_ID_REQUIRED_BEFORE_WABA"
+            )
+
+        meta_assignment = db.scalar(
+            select(
+                ArgosMetaAssignment
+            )
+            .where(
+                ArgosMetaAssignment.operation_id
+                == operation.id,
+                ArgosMetaAssignment.status
+                == "assigned",
+            )
+            .order_by(
+                ArgosMetaAssignment
+                .login_completed_at
+                .desc()
+            )
+            .limit(1)
+        )
+
+        if meta_assignment is None:
+            raise RuntimeError(
+                "META_ASSIGNMENT_REQUIRED_BEFORE_WABA"
+            )
+
+        meta_profile = db.get(
+            ArgosMetaProfile,
+            meta_assignment.meta_profile_id,
+        )
+
+        if meta_profile is None:
+            raise RuntimeError(
+                "META_PROFILE_NOT_FOUND_BEFORE_WABA"
+            )
+
+        profile_ref = str(
+            meta_profile.profile_ref
+            or ""
+        ).strip()
+
+        if not profile_ref.startswith(
+            "meta_"
+        ):
+            raise RuntimeError(
+                "META_PROFILE_REF_INVALID_BEFORE_WABA"
+            )
 
     candidates = [
         str(candidate).strip().lower()
@@ -787,6 +1150,23 @@ def create_job(
     if (
         normalized
         == ACTION_BUSINESS_INFO
+    ):
+        payload.update(
+            {
+                "profile_ref":
+                    profile_ref,
+                "meta_assignment_id": str(
+                    meta_assignment.id
+                ),
+                "business_id":
+                    business_id,
+            }
+        )
+
+
+    if (
+        normalized
+        == ACTION_WABA
     ):
         payload.update(
             {
@@ -1024,6 +1404,42 @@ def complete_job(
     # O servidor confirma no R2 que o index.html
     # pertence exatamente a este job/operação.
     # --------------------------------------------------
+
+    # ARGOS_V2_COMPLETION_RESERVATION_GUARD
+    if (
+        job.action == ACTION_ALLOCATE_SUBDOMAIN
+        and isinstance(job.payload, dict)
+        and job.payload.get("domain_v2") is True
+    ):
+        from sqlalchemy import text as _v2_text
+
+        reserved = db.execute(
+            _v2_text("""
+                SELECT hostname, root_domain, slot
+                FROM argos_domain_reservations_v2
+                WHERE operation_id = :operation_id
+            """),
+            {"operation_id": job.operation_id},
+        ).mappings().one_or_none()
+
+        if reserved is None:
+            raise RuntimeError("V2_RESERVATION_NOT_FOUND")
+
+        expected = str(reserved["hostname"]).strip().lower()
+        reported = str(
+            result.get("domain") or ""
+        ).strip().lower().rstrip(".")
+
+        if reported != expected:
+            raise RuntimeError("V2_RESULT_HOSTNAME_MISMATCH")
+
+        payload = job.payload
+        if (
+            payload.get("selected_domain") != expected
+            or payload.get("v2_root") != reserved["root_domain"]
+            or payload.get("v2_slot") != reserved["slot"]
+        ):
+            raise RuntimeError("V2_JOB_RESERVATION_MISMATCH")
 
     if (
         job.action
@@ -1425,6 +1841,148 @@ def complete_job(
 
         elif (
             job.action
+            == ACTION_CREATE_BUSINESS
+        ):
+            result_status = str(
+                result.get("status")
+                or ""
+            ).strip().lower()
+
+            if (
+                result_status
+                != "succeeded"
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_RESULT_NOT_SUCCEEDED"
+                )
+
+            business_id = str(
+                result.get("business_id")
+                or ""
+            ).strip()
+
+            if (
+                not business_id
+                or not business_id.isdigit()
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ID_INVALID"
+                )
+
+            payload = (
+                job.payload
+                or {}
+            )
+
+            expected_ref = str(
+                payload.get("profile_ref")
+                or ""
+            ).strip()
+
+            returned_ref = str(
+                result.get("profile_ref")
+                or ""
+            ).strip()
+
+            if not expected_ref:
+                raise RuntimeError(
+                    "CREATE_BUSINESS_PROFILE_REF_MISSING"
+                )
+
+            if (
+                returned_ref
+                != expected_ref
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_PROFILE_REF_MISMATCH"
+                )
+
+            raw_assignment_id = str(
+                payload.get(
+                    "meta_assignment_id"
+                )
+                or ""
+            ).strip()
+
+            if not raw_assignment_id:
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_ID_MISSING"
+                )
+
+            try:
+                assignment_id = UUID(
+                    raw_assignment_id
+                )
+            except ValueError as exc:
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_ID_INVALID"
+                ) from exc
+
+            assignment = db.get(
+                ArgosMetaAssignment,
+                assignment_id,
+            )
+
+            if assignment is None:
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_NOT_FOUND"
+                )
+
+            if (
+                assignment.operation_id
+                != operation.id
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_OPERATION_MISMATCH"
+                )
+
+            if (
+                assignment.status
+                != "assigned"
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_NOT_ASSIGNED"
+                )
+
+            profile = db.get(
+                ArgosMetaProfile,
+                assignment.meta_profile_id,
+            )
+
+            if profile is None:
+                raise RuntimeError(
+                    "CREATE_BUSINESS_PROFILE_NOT_FOUND"
+                )
+
+            assigned_ref = str(
+                profile.profile_ref
+                or ""
+            ).strip()
+
+            if (
+                assigned_ref
+                != expected_ref
+            ):
+                raise RuntimeError(
+                    "CREATE_BUSINESS_ASSIGNMENT_PROFILE_MISMATCH"
+                )
+
+            operation.business_id = (
+                business_id
+            )
+
+            operation.current_step = (
+                "BUSINESS_CREATED"
+            )
+
+            operation.last_message = (
+                "Business Portfolio criado "
+                f"com ID {business_id}."
+            )
+
+
+        elif (
+            job.action
             == ACTION_META_DOMAIN
         ):
             result_status = str(
@@ -1613,8 +2171,204 @@ def complete_job(
                 "e confirmado na Meta."
             )
 
+
+        elif (
+            job.action
+            == ACTION_WABA
+        ):
+            result_status = str(
+                result.get("status")
+                or ""
+            ).strip().lower()
+
+            if (
+                result_status
+                != "succeeded"
+            ):
+                raise RuntimeError(
+                    "WABA_RESULT_NOT_SUCCEEDED"
+                )
+
+            if (
+                result.get(
+                    "waba_created"
+                )
+                is not True
+            ):
+                raise RuntimeError(
+                    "WABA_CREATED_NOT_CONFIRMED"
+                )
+
+            payload = (
+                job.payload
+                or {}
+            )
+
+            expected_business_id = str(
+                payload.get(
+                    "business_id"
+                )
+                or operation.business_id
+                or ""
+            ).strip()
+
+            returned_business_id = str(
+                result.get(
+                    "business_id"
+                )
+                or ""
+            ).strip()
+
+            if (
+                not expected_business_id
+                or returned_business_id
+                != expected_business_id
+            ):
+                raise RuntimeError(
+                    "WABA_BUSINESS_ID_MISMATCH"
+                )
+
+            expected_ref = str(
+                payload.get(
+                    "profile_ref"
+                )
+                or ""
+            ).strip()
+
+            returned_ref = str(
+                result.get(
+                    "profile_ref"
+                )
+                or ""
+            ).strip()
+
+            if (
+                not expected_ref
+                or returned_ref
+                != expected_ref
+            ):
+                raise RuntimeError(
+                    "WABA_PROFILE_REF_MISMATCH"
+                )
+
+            waba_id = str(
+                result.get(
+                    "waba_id"
+                )
+                or ""
+            ).strip()
+
+            if (
+                not waba_id
+                or not waba_id.isdigit()
+            ):
+                raise RuntimeError(
+                    "WABA_ID_INVALID"
+                )
+
+            if (
+                result.get(
+                    "phone_started"
+                )
+                is not False
+            ):
+                raise RuntimeError(
+                    "WABA_PHONE_STARTED_UNEXPECTEDLY"
+                )
+
+            operation.current_step = (
+                "WABA_CREATED"
+            )
+
+            operation.last_message = (
+                "WhatsApp Business Account criada "
+                f"e confirmada na Meta. "
+                f"WABA ID: {waba_id}."
+            )
+
     db.commit()
     db.refresh(job)
+
+    # ==============================================================
+    # ARGOS AUTO-CHAIN
+    #
+    # Os motores continuam independentes.
+    # Só enfileira o próximo estágio DEPOIS que o estágio atual
+    # foi validado, persistido e marcado como succeeded.
+    # ==============================================================
+
+    next_action = {
+        ACTION_ALLOCATE_SUBDOMAIN:
+            ACTION_CREATE_LANDING_PAGE,
+
+        ACTION_BUY_DOMAIN:
+            ACTION_CREATE_LANDING_PAGE,
+
+        ACTION_LOGIN_META:
+            ACTION_CREATE_BUSINESS,
+
+        ACTION_CREATE_BUSINESS:
+            ACTION_META_DOMAIN,
+
+        ACTION_META_DOMAIN:
+            ACTION_BUSINESS_INFO,
+    }.get(
+        job.action
+    )
+
+    if (
+        operation is not None
+        and next_action
+    ):
+        existing_next = db.scalar(
+            select(
+                ArgosJob
+            )
+            .where(
+                ArgosJob.operation_id
+                == operation.id,
+                ArgosJob.action
+                == next_action,
+                ArgosJob.status.in_(
+                    [
+                        "queued",
+                        "running",
+                        "succeeded",
+                    ]
+                ),
+            )
+            .order_by(
+                ArgosJob.created_at.desc()
+            )
+            .limit(1)
+        )
+
+        if existing_next is None:
+            try:
+                create_job(
+                    db,
+                    operation=operation,
+                    action=next_action,
+                )
+
+                print(
+                    "[ARGOS AUTO-CHAIN]",
+                    job.action,
+                    "→",
+                    next_action,
+                )
+
+            except RuntimeError as exc:
+                # O estágio atual JÁ foi concluído corretamente.
+                # Não o transforma em falha por causa do handoff.
+                print(
+                    "[ARGOS AUTO-CHAIN] PAUSED:",
+                    job.action,
+                    "→",
+                    next_action,
+                    "|",
+                    str(exc),
+                )
 
     return job
 
@@ -1649,6 +2403,9 @@ def fail_job(
     job.finished_at = datetime.now(
         timezone.utc
     )
+
+    # ARGOS_DEAD_ADSPOWER_PROFILE_RECOVERY_V1
+    retry_login_with_new_profile = False
 
     if (
         job.action
@@ -1703,15 +2460,75 @@ def fail_job(
             "reserved",
             "login_pending",
         }:
-            # A falha do LOGIN_META não libera
-            # nem descarta o perfil.
-            #
-            # O próximo job da mesma operação
-            # reutiliza este assignment.
-            assignment.last_error = str(
+            normalized_error = str(
                 error
                 or ""
-            )[:5000]
+            )
+
+            # ARGOS_UNUSABLE_ADSPOWER_PROFILE_RECOVERY_V2
+            #
+            # Ambos são erros permanentes para este
+            # profile_ref no estado atual do inventário:
+            #
+            # 1. user_id antigo/apagado no AdsPower;
+            # 2. profile_ref sem vínculo com AdsPower.
+            #
+            # Não prendemos a operação nesse perfil.
+            unusable_adspower_profile = (
+                (
+                    "ADSPOWER_API_ERROR: "
+                    "Profile does not exist"
+                    in normalized_error
+                )
+                or (
+                    "ADSPOWER_PROFILE_NOT_MAPPED:"
+                    in normalized_error
+                )
+            )
+
+            if unusable_adspower_profile:
+                # ARGOS_DEAD_ADSPOWER_PROFILE_RECOVERY_V1
+                #
+                # Esse erro não é checkpoint, timeout
+                # nem falha transitória de login.
+                #
+                # O browser profile referenciado não
+                # existe mais no AdsPower.
+                #
+                # Portanto:
+                # - libera o assignment;
+                # - desabilita o perfil no pool;
+                # - permite novo LOGIN_META com outro
+                #   profile_ref.
+                assignment.status = "failed"
+                assignment.released_at = datetime.now(
+                    timezone.utc
+                )
+                assignment.last_error = (
+                    normalized_error[:5000]
+                )
+
+                dead_profile = db.get(
+                    ArgosMetaProfile,
+                    assignment.meta_profile_id,
+                )
+
+                if (
+                    dead_profile is not None
+                    and dead_profile.status
+                    == "available"
+                ):
+                    dead_profile.status = "disabled"
+
+                retry_login_with_new_profile = True
+
+            else:
+                # Falhas transitórias continuam usando
+                # exatamente a política anterior:
+                # retry do MESMO perfil.
+                assignment.last_error = (
+                    normalized_error[:5000]
+                )
 
         elif (
             assignment.status
@@ -1749,5 +2566,42 @@ def fail_job(
 
     db.commit()
     db.refresh(job)
+
+    if (
+        retry_login_with_new_profile
+        and operation is not None
+        and operation.current_step
+        == "LANDING_CREATED"
+    ):
+        try:
+            replacement = create_job(
+                db,
+                operation=operation,
+                action=ACTION_LOGIN_META,
+            )
+
+            print(
+                "[ARGOS PROFILE RECOVERY]",
+                "perfil AdsPower inexistente;",
+                "novo LOGIN_META:",
+                replacement.id,
+            )
+
+        except RuntimeError as exc:
+            # Se não houver outro perfil utilizável,
+            # mantém a operação parada de forma limpa.
+            operation.last_message = (
+                "Aguardando perfil Meta válido. "
+                "Último perfil AdsPower foi "
+                "desabilitado automaticamente: "
+                + str(exc)
+            )
+
+            db.commit()
+
+            print(
+                "[ARGOS PROFILE RECOVERY] PAUSED:",
+                str(exc),
+            )
 
     return job

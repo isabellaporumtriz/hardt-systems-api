@@ -16,6 +16,7 @@ class UserResponse(BaseModel):
     email: EmailStr
     is_active: bool
     is_admin: bool
+    can_operate_argos_domains: bool = False
     created_at: datetime
     updated_at: datetime
 

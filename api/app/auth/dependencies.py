@@ -56,6 +56,17 @@ def get_current_admin(
     return current_user
 
 
+def get_current_argos_domain_operator(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if not (current_user.is_admin or current_user.can_operate_argos_domains):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acesso restrito aos operadores de Domínios & LPs.",
+        )
+    return current_user
+
+
 def get_current_client(
     current_user: User = Depends(get_current_user),
 ) -> User:

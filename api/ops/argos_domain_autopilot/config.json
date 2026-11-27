@@ -1,0 +1,23 @@
+{
+  "capacity_per_root": 15,
+  "approved_pool_roots": [
+    "empresabra.com",
+    "companhiabr.com",
+    "companhiabrasil.com",
+    "centraldeoperacoesbr.com",
+    "centraldeempresasbr.com",
+    "empresaescala.com",
+    "escalaforte.com",
+    "empresaemescala.com",
+    "escaladeempresa.com"
+  ],
+  "registrar": {
+    "auto_purchase_enabled": true,
+    "max_registration_usd": "15.00",
+    "max_renewal_usd": "15.00",
+    "max_new_domains_per_day": 1,
+    "max_total_purchases": 8,
+    "candidate_prefix": "redeempresarialbr",
+    "candidate_start_number": 260001
+  }
+}
