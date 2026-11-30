@@ -7,6 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.admin.routes import router as admin_router
 from app.core.config import settings
+from app.central_bms.queue import lifespan as central_bms_lifespan
+from app.central_bms.routes import router as central_bms_router
+from app.central_bms.webhooks import router as central_bms_webhooks
 from app.argos.admin_routes import router as argos_admin_router
 from app.argos.domain_only_routes import router as argos_domain_only_router
 from app.argos.fleet_analytics import admin_router as argos_fleet_admin_router
@@ -34,6 +37,7 @@ from app.sms.routes import router as sms_router
 
 
 app = FastAPI(
+    lifespan=central_bms_lifespan,
     title="Hardt Systems API",
     version="1.0.0",
 )
@@ -100,6 +104,8 @@ app.include_router(
 app.include_router(argos_domain_only_router, prefix="/api/v1")
 app.include_router(argos_fleet_admin_router, prefix="/api/v1")
 app.include_router(argos_fleet_worker_router, prefix="/api/v1")
+app.include_router(central_bms_router, prefix="/api/v1")
+app.include_router(central_bms_webhooks)
 
 app.include_router(
     argos_admin_router,
