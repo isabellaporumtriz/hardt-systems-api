@@ -339,8 +339,10 @@ def company_for_publication(db, data, admin):
         if authorization:
             operation_id = authorization["id"]
         else:
-            if not admin.is_admin:
-                raise HTTPException(403, "Um administrador precisa aprovar a autorização empresarial antes da reserva.")
+            if not (admin.is_admin or (
+                admin.can_operate_argos_domains and admin.can_register_argos_enterprise_authorizations
+            )):
+                raise HTTPException(403, "A reserva requer autorização empresarial registrada por um usuário habilitado.")
             if not data.evidence_reference or not data.evidence_verified:
                 raise HTTPException(422, "Confirme os dados empresariais e a evidência de autorização.")
             company = {**data.company.model_dump(), "cnpj": cnpj}
@@ -351,10 +353,11 @@ def company_for_publication(db, data, admin):
             )
             db.add(operation)
             db.flush()
-            grant_enterprise_authorization_v2(
+            authorization_id = grant_enterprise_authorization_v2(
                 db, operation=operation, admin_user_id=admin.id,
                 evidence_reference=data.evidence_reference, evidence_verified=data.evidence_verified,
             )
+            record_operator_action(db, admin, "ENTERPRISE_AUTHORIZATION_REGISTERED", authorization_id)
             return operation, company
 
     operation = require_authorization(db, operation_id)

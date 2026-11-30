@@ -47,6 +47,10 @@ class User(BaseModel):
         Boolean, nullable=False, default=False, server_default=false(),
     )
 
+    can_register_argos_enterprise_authorizations: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(),
+    )
+
     asaas_customer_id: Mapped[str | None] = mapped_column(
         String(80),
         nullable=True,

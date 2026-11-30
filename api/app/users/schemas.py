@@ -17,6 +17,7 @@ class UserResponse(BaseModel):
     is_active: bool
     is_admin: bool
     can_operate_argos_domains: bool = False
+    can_register_argos_enterprise_authorizations: bool = False
     created_at: datetime
     updated_at: datetime
 

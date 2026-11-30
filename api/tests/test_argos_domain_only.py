@@ -198,8 +198,9 @@ class PublicationContractTest(TestCase):
                 CREATE TABLE argos_domain_reservations_v2 (root_domain varchar, hostname varchar);
             """))
             for name in ("20261030_argos_v2_enterprise_authorizations.sql", "20261127_argos_domain_only.sql", "20261127_argos_domain_root_management.sql", "20261127_argos_domain_binding.sql", "20261127_argos_domain_operator.sql",
-                         "20261128_argos_fleet_analytics.sql", "20261130_argos_operator_access.sql"):
-                db.execute(text((MIGRATIONS / name).read_text().strip().removeprefix("BEGIN;").removesuffix("COMMIT;")))
+                         "20261128_argos_fleet_analytics.sql", "20261130_argos_operator_access.sql",
+                         "20261130_argos_enterprise_registrar.sql"):
+                db.execute(text((MIGRATIONS / name).read_text().strip().removeprefix("BEGIN;").removesuffix("COMMIT;").replace("public.users", "users")))
             cls.admin_id, cls.customer_id = uuid4(), uuid4()
             db.execute(text("""
                 INSERT INTO users (id, name, email, password_hash, is_active, is_admin)
@@ -545,6 +546,52 @@ class PublicationContractTest(TestCase):
                                  {"id": operator}).scalars().all()
             self.assertEqual(set(tracked), {"FLEET_AUDIT_REQUESTED", "DOMAIN_RESERVED"})
 
+
+    def test_scoped_registrar_can_reserve_with_document_and_records_author(self):
+        operator = uuid4()
+        with self.sessions.begin() as db:
+            db.execute(text(f'SET LOCAL search_path TO "{self.schema}"'))
+            db.execute(text("""
+                INSERT INTO users(id,name,email,password_hash,is_active,is_admin,can_operate_argos_domains,
+                                  can_register_argos_enterprise_authorizations)
+                VALUES (:id,'Registrador','registrador@example.com','mock',true,false,true,true)
+            """), {"id": operator})
+        headers = self.authorization(operator)
+        profile = self.client.get("/api/v1/auth/me", headers=headers).json()
+        self.assertTrue(profile["can_register_argos_enterprise_authorizations"])
+        self.assertFalse(profile["is_admin"])
+        action = BASE + "/publications"
+        data = {
+            "id": str(uuid4()), "root": ROOT, "slug": "autorizacao-operador",
+            "company": {"cnpj": "12.345.678/0001-95", "razao_social": "Empresa de teste"},
+        }
+        with patch.object(domain_only_routes, "approved_roots", return_value={ROOT}), patch.object(
+            domain_only_routes, "collect_publication_inventory", return_value=(set(), set())
+        ):
+            self.assertEqual(self.client.post(action, headers=headers, json=data).status_code, 422)
+            data["evidence_reference"] = "DOCUMENTO FIXTURE REGISTRADOR"
+            self.assertEqual(self.client.post(action, headers=headers, json=data).status_code, 422)
+            data["evidence_verified"] = True
+            result = self.client.post(action, headers=headers, json=data)
+            self.assertEqual(result.status_code, 201, result.text)
+            self.assertEqual(self.client.post(action, headers=headers, json=data).status_code, 201)
+        cid = result.json()["operation_id"]
+        with self.sessions.begin() as db:
+            db.execute(text(f'SET LOCAL search_path TO "{self.schema}"'))
+            authorization = db.execute(text("""
+                SELECT a.authorized_by_user_id,op.company_name,a.cnpj,a.evidence_reference,a.authorized_at
+                FROM argos_v2_enterprise_authorizations a JOIN argos_operations op ON op.id=a.operation_id
+                WHERE a.operation_id=:id
+            """), {"id": cid}).one()
+            self.assertEqual(tuple(authorization)[:4], (
+                operator, "Empresa de teste", "12345678000195", data["evidence_reference"],
+            ))
+            self.assertIsNotNone(authorization.authorized_at)
+            actions = db.execute(text("SELECT action FROM argos_operator_actions WHERE actor_id=:id"),
+                                 {"id": operator}).scalars().all()
+            self.assertCountEqual(actions, ["ENTERPRISE_AUTHORIZATION_REGISTERED", "DOMAIN_RESERVED"])
+        for path in ("/api/v1/admin/dashboard", "/api/v1/admin/users", "/api/v1/admin/settings", BASE + "/roots"):
+            self.assertEqual(self.client.get(path, headers=headers).status_code, 403)
 
     def test_two_operators_cannot_reserve_the_same_hostname(self):
         self.assert_concurrent_reservation("mesmo-host", "mesmo-host", external_occupied=0, conflict="ocupado")

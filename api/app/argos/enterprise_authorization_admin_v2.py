@@ -1,6 +1,6 @@
 """Controlled authorization management for Argos V2.
 
-Requires externally validated evidence and an authenticated admin.
+Requires externally validated evidence and a caller authorized to register it.
 Does not commit transactions.
 """
 
