@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from app.central_bms import providers, queue, routes, webhooks
+from app.central_bms import argos_integration, providers, queue, routes, share_with_hardt, webhooks
 from app.central_bms.store import contacts, rows, set_config, tier_limit
 from app.core.database import get_db
 from app.core.security import create_access_token
@@ -58,6 +58,7 @@ class ContractsTest(TestCase):
             conn.execute(text("INSERT INTO public.users VALUES (:id)"), {"id": cls.admin})
             conn.commit()
             conn.exec_driver_sql(migration.read_text())
+            conn.exec_driver_sql(migration.with_name("20261130_central_argos_share_checkpoint.sql").read_text())
             conn.commit()
 
     @classmethod
@@ -70,7 +71,7 @@ class ContractsTest(TestCase):
         with Session(self.engine) as db:
             db.execute(text("""
                 TRUNCATE central_bms.accounts,central_bms.templates,central_bms.config,
-                         central_bms.opt_out,central_bms.events CASCADE
+                         central_bms.opt_out,central_bms.events,central_bms.argos_share_checkpoints CASCADE
             """))
             for name, value in (("meta_token", "test-only-token"), ("infobip_key", "test-only-key"),
                                 ("meta_app_secret", "app-fixture"), ("meta_verify_token", "verify-fixture"),
@@ -119,6 +120,69 @@ class ContractsTest(TestCase):
             "results":[{"from":"5511888888888","message":{"text":"STOP"}}],
         }).status_code, 200)
         self.assertEqual(len(self.http.get(BASE + "/opt-out", headers=self.headers).json()), 2)
+
+    def test_argos_import_requires_share_assignment_and_connected_real_number(self):
+        def candidate(waba, conflict=False):
+            return {"waba_id": waba, "business_id": "98989", "name": "Fixture",
+                    "identity_conflict": conflict, "sources": ["ARGOS_WABA_JOB"]}
+        source = {w: candidate(w, w == "30003") for w in ("30001", "30002", "30003", "30004")}
+        assigned = {"30004"}
+
+        def graph(provider, cfg, method, path, params):
+            self.assertEqual(provider, "meta")
+            if path == "/me":
+                self.assertEqual(method, "GET")
+                return {"id": argos_integration.SYSTEM_USER_ID}
+            self.assertEqual((method, path), ("POST", "/30001/assigned_users"))
+            self.assertEqual(json.loads(params["tasks"]), ["MANAGE"])
+            self.assertEqual(params["user"], argos_integration.SYSTEM_USER_ID)
+            assigned.add("30001")
+            return {"success": True}
+
+        def numbers(provider, cfg, waba):
+            phone = "15551234567" if waba == "30004" else "5511999999999"
+            return [{"id":waba+"0","phone":phone,"status":"CONNECTED"}]
+
+        with (
+            patch.object(argos_integration,"candidates",return_value=source),
+            patch.object(argos_integration,"shared_ids",return_value={"30001","30003","30004"}),
+            patch.object(argos_integration,"is_assigned",side_effect=lambda cfg,waba:waba in assigned),
+            patch.object(providers,"request",side_effect=graph) as requests,
+            patch.object(providers,"senders",side_effect=numbers),
+        ):
+            readonly = self.http.get(BASE + "/argos",headers=self.headers).json()
+            self.assertFalse(readonly[0]["assigned"])
+            requests.assert_not_called()
+            result = self.http.post(BASE + "/argos/reconcile",headers=self.headers).json()
+            self.assertTrue(result[0]["ready"] and result[0]["imported"])
+            self.assertFalse(result[1]["shared"])
+            self.assertTrue(result[2]["identity_conflict"])
+            self.assertFalse(result[3]["connected"])
+            self.assertEqual(requests.call_count,2)
+            again = self.http.post(BASE + "/argos/reconcile",headers=self.headers).json()
+            self.assertFalse(again[0]["imported"])
+            self.assertEqual(again[0]["account_id"],result[0]["account_id"])
+            self.assertEqual(requests.call_count,2)
+        self.assertEqual(self.http.post(BASE + "/argos/reconcile",headers=self.auth(self.operator)).status_code,403)
+
+    def test_share_stage_default_disabled_and_blocked_checkpoint_is_idempotent(self):
+        with Session(self.engine) as db, patch.object(share_with_hardt,"candidates") as discover:
+            self.assertEqual(share_with_hardt.prepare(db,self.admin,"30001","reference-proof")["state"],"DISABLED")
+            discover.assert_not_called()
+        with Session(self.engine) as db:
+            set_config(db,"argos_share_with_hardt_enabled","true")
+            db.commit()
+            with (
+                patch.object(share_with_hardt,"candidates",return_value={
+                    "30001":{"business_id":"12345","identity_conflict":False},
+                }),
+                patch.object(share_with_hardt,"shared_ids",side_effect=providers.ProviderError(403,200)),
+            ):
+                for _ in range(2):
+                    self.assertTrue(share_with_hardt.prepare(db,self.admin,"30001","reference-proof")["pause"])
+                    db.commit()
+            self.assertEqual(db.scalar(text("SELECT count(*) FROM central_bms.argos_share_checkpoints")),1)
+            self.assertEqual(db.scalar(text("SELECT count(*) FROM central_bms.events WHERE action='SHARE_WITH_HARDT_BLOCKED'")),1)
 
     def account_template(self):
         with patch.object(providers, "request", return_value={"id":"12345","name":"Meta BM"}), patch.object(

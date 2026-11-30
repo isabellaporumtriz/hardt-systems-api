@@ -55,3 +55,24 @@ volta automaticamente à fila. A Meta recebe o identificador no
 Os códigos de restrição interrompem o remetente e a campanha. Redistribuição
 opera apenas sobre itens ainda na fila de uma campanha sem restrição. O uso
 24h contabilizado é o uso observado pela própria Central.
+
+## Integração com o Argos
+
+A Central lê resultados oficiais do Fleet e jobs `WABA` concluídos com vínculo
+empresarial e autorização vigente. O Business ID deve coincidir com a operação e
+com o resultado. Vendas, descartes, vínculos ambíguos e metadados manuais sem
+proveniência de WABA ficam fora da importação.
+
+**Importar do Argos** confere o compartilhamento já concedido ao portfólio
+hardt.studiio. Se a credencial confirmar a identidade do usuário de sistema
+central-bms, a Central pede sua atribuição com `MANAGE` somente quando falta.
+Depois confirma a atribuição por leitura e só importa WABAs com número real
+`CONNECTED`. A importação preserva contas arquivadas e audita a autoria.
+
+**SHARE_WITH_HARDT** permanece isolada e desativada. Antes da ativação, valide
+a autorização específica do titular, a parceria com o portfólio e o ponto de
+retomada do run. A chave de checkpoint é WABA, Business ID e parceiro. Sem
+compartilhamento comprovado, o estado solicita o fluxo oficial do titular.
+Recusas da Meta gravam um estado de bloqueio e retornam indicação de pausa.
+A integração com o orquestrador e qualquer concessão automática de parceria
+dependem de aprovação separada e validação da API suportada.

@@ -12,11 +12,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.argos.fleet_registry import business_targets, registered_profile_ref
 from app.auth.dependencies import get_current_admin
 from app.core.database import get_db
 from app.users.models import User
-from . import providers
+from . import argos_integration, providers
 from .store import config, contacts, event, normalize_phone, rows, run, tier_limit, upsert_account, upsert_sender
 
 router = APIRouter(prefix="/admin/central-bms", tags=["Central de BMs"], dependencies=[Depends(get_current_admin)])
@@ -187,47 +186,25 @@ def import_meta(body: ImportInput, db: DB, actor: Actor):
     return {"ids": imported, "failures": failures}
 
 
-def argos_wabas(db):
-    result = {}
-    matches = rows(db, """
-        SELECT a.last_consulted_at,p.profile_id,b.item
-        FROM argos_fleet_profiles p JOIN argos_fleet_audits a ON a.id=p.audit_id
-        CROSS JOIN LATERAL jsonb_array_elements(p.observation -> 'businesses') b(item)
-        WHERE p.observation ->> 'source'='meta_official'
-          AND jsonb_typeof(b.item -> 'waba_ids')='array'
-        ORDER BY a.last_consulted_at DESC NULLS LAST LIMIT 1000
-    """)
-    eligible = {}
-    for row in matches:
-        profile = row["profile_id"]
-        if profile not in eligible:
-            eligible[profile] = business_targets(db, registered_profile_ref(db, profile))
-        bm = row["item"]
-        if bm.get("business_id") not in eligible[profile]:
-            continue
-        for waba in bm["waba_ids"]:
-            if isinstance(waba, str) and waba.isascii() and waba.isdigit():
-                result.setdefault(waba, {"waba_id": waba, "business_id": bm["business_id"],
-                    "name": bm.get("name"), "tier": bm.get("tier"), "observed_at": row["last_consulted_at"]})
-    return result
-
-
 @router.get("/argos")
 def from_argos(db: DB):
-    return list(argos_wabas(db).values())
+    return argos_integration.reconcile(db)
+
+
+@router.post("/argos/reconcile")
+def import_ready_argos_accounts(db: DB, actor: Actor):
+    report = argos_integration.reconcile(db, actor.id)
+    db.commit()
+    return report
 
 
 @router.post("/argos/{waba}")
 def import_argos(waba: Digits, db: DB, actor: Actor):
-    if waba not in argos_wabas(db):
+    report = argos_integration.reconcile(db, actor.id, selected=waba)
+    if not report:
         raise HTTPException(404, "WABA sem confirmação ou autorização vigente no Argos.")
-    try:
-        identifier = connect_meta(db, waba)
-    except providers.ProviderError as exc:
-        raise service_failure(exc) from None
-    event(db, actor.id, "ACCOUNT_IMPORTED_ARGOS", identifier)
     db.commit()
-    return {"id": identifier}
+    return report[0]
 
 
 @router.patch("/accounts/{account_id}")
