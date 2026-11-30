@@ -13,14 +13,15 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.argos.operator_audit import record_operator_action
 from app.argos.fleet_registry import business_targets, registered_profile_ref, registry_businesses
 from app.argos.worker_routes import require_worker_token
-from app.auth.dependencies import get_current_admin
+from app.auth.dependencies import get_current_admin, get_current_argos_domain_operator
 from app.core.database import get_db
 from app.users.models import User
 
 admin_router = APIRouter(
-    prefix="/admin/argos/fleet", dependencies=[Depends(get_current_admin)],
+    prefix="/admin/argos/fleet", dependencies=[Depends(get_current_argos_domain_operator)],
 )
 class WorkerEvidenceRoute(APIRoute):
     def get_route_handler(self):
@@ -284,7 +285,7 @@ def audit_profiles(db, audit_id):
 
 
 @admin_router.post("/audits", status_code=201)
-def start_audit(db: Session = Depends(get_db)):
+def start_audit(db: Session = Depends(get_db), actor: User = Depends(get_current_argos_domain_operator)):
     db.execute(text("SELECT pg_advisory_xact_lock(85179022)"))
     if db.execute(text("SELECT EXISTS (SELECT 1 FROM argos_fleet_audits WHERE completed_at IS NULL)")).scalar_one():
         raise HTTPException(409, "Já existe uma auditoria da frota em andamento.")
@@ -295,6 +296,7 @@ def start_audit(db: Session = Depends(get_db)):
     """), {"id": uuid4()}).scalar_one_or_none()
     if audit_id is None:
         raise HTTPException(409, "Já existe uma auditoria aguardando o inventário AdsPower.")
+    record_operator_action(db, actor, "FLEET_AUDIT_REQUESTED", audit_id)
     db.commit()
     return {"id": audit_id}
 

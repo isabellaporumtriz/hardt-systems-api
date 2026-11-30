@@ -29,6 +29,7 @@ from app.argos.intake import ArgosIntakeError, extract_pdf_text, is_valid_cnpj, 
 from app.argos.meta_manual import MetaManualError
 from app.argos.models import ArgosOperation
 from app.argos.sites_storage import ArgosSitesStorageError, get_argos_sites_r2_client
+from app.argos.operator_audit import record_operator_action
 from app.auth.dependencies import get_current_admin, get_current_argos_domain_operator
 from app.core.config import settings
 from app.core.database import get_db
@@ -408,6 +409,7 @@ def reserve(data: NewPublication, db: Session = Depends(get_db), admin: User = D
         "id": data.id, "operation": operation.id, "root": root, "hostname": hostname,
         "digest": request_hash, "html": html, "meta": meta, "zone": roots[root],
     }).mappings().one()
+    record_operator_action(db, admin, "DOMAIN_RESERVED", data.id)
     db.commit()
     return summary(row)
 
@@ -464,10 +466,12 @@ def check_bound_page(db, row, domain):
 
 
 @router.post("/publications/{publication_id}/publish")
-def publish(publication_id: UUID, db: Session = Depends(get_db)):
+def publish(publication_id: UUID, db: Session = Depends(get_db),
+            actor: User = Depends(get_current_argos_domain_operator)):
     row = load_for_action(db, publication_id)
     if row["status"] == "published":
         return summary(row)
+    record_operator_action(db, actor, "DOMAIN_PUBLISH_REQUESTED", publication_id)
     root = row["root_domain"]
     lock(db, root)
     roots = reservation_roots(approved_roots(), root_states(db))
@@ -505,10 +509,12 @@ def publish(publication_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/publications/{publication_id}/revalidate")
-def revalidate(publication_id: UUID, db: Session = Depends(get_db)):
+def revalidate(publication_id: UUID, db: Session = Depends(get_db),
+               actor: User = Depends(get_current_argos_domain_operator)):
     row = load_for_action(db, publication_id)
     if row["status"] == "reserved":
         raise HTTPException(409, "Prepare o HTML antes de validar HTTPS.")
+    record_operator_action(db, actor, "DOMAIN_REVALIDATION_REQUESTED", publication_id)
     try:
         target = inspect_binding(row, allow_existing=True, check_dns=False)
     except BindingError as exc:

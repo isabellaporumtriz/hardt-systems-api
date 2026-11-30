@@ -8,7 +8,7 @@ from app.users.schemas import UserCreate
 from app.wallet.services import create_wallet
 
 
-def register_user(db: Session, data: UserCreate) -> User:
+def register_user(db: Session, data: UserCreate, *, argos_operator: bool = False) -> User:
     email = data.email.lower().strip()
 
     existing_user = repositories.get_user_by_email(db, email)
@@ -26,6 +26,9 @@ def register_user(db: Session, data: UserCreate) -> User:
             email=email,
             password_hash=hash_password(data.password),
         )
+
+        if argos_operator:
+            user.can_operate_argos_domains = True
 
         create_wallet(
             db,

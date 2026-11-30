@@ -247,13 +247,16 @@ class FleetAnalyticsTest(TestCase):
         with TestClient(app) as client, patch.object(settings, "argos_worker_token", HEADERS["X-Argos-Worker-Token"]):
             self.assertEqual(client.get(ADMIN, headers=HEADERS).status_code, 401)
             self.assertEqual(client.get(WORKER, headers={"Authorization": "Bearer irrelevant"}).status_code, 401)
-            for domain_operator in (False, True):
-                app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-                    is_admin=False, can_operate_argos_domains=domain_operator,
-                )
-                self.assertEqual(client.get(ADMIN).status_code, 403)
-                self.assertEqual(client.post(ADMIN).status_code, 403)
-                self.assertEqual(client.post("/admin/argos/fleet/evidence", json={}).status_code, 403)
+            app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+                is_admin=False, can_operate_argos_domains=False,
+            )
+            self.assertEqual(client.get(ADMIN).status_code, 403)
+            self.assertEqual(client.post(ADMIN).status_code, 403)
+            app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+                is_admin=False, can_operate_argos_domains=True,
+            )
+            self.assertEqual(client.post("/admin/argos/fleet/evidence", json={}).status_code, 403)
+
 
 
 @skipUnless(DB_URL, "ARGOS_TEST_DATABASE_URL ausente (PostgreSQL descartável)")
@@ -272,6 +275,7 @@ class FleetPostgresTest(TestCase):
             conn.execute(fleet.text(f"INSERT INTO {self.schema}.users VALUES (:id)"), {"id": self.reviewer})
             conn.commit()
             conn.exec_driver_sql(MIGRATION.read_text())
+            conn.exec_driver_sql(MIGRATION.with_name("20261130_argos_operator_access.sql").read_text())
             conn.commit()
         app = test_app()
         app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(is_admin=True, id=self.reviewer)

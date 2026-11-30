@@ -23,7 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from app.argos import domain_binding, domain_only, domain_only_routes
 from app.argos.domain_inventory_cloudflare_v2 import collect_publication_inventory, list_publication_zones
 from app.core.database import get_db
-from app.core.security import create_access_token
+from app.core.security import create_access_token, hash_password
 from app.main import app
 
 ROOT = "empresabra.com"
@@ -197,8 +197,9 @@ class PublicationContractTest(TestCase):
                 );
                 CREATE TABLE argos_domain_reservations_v2 (root_domain varchar, hostname varchar);
             """))
-            for name in ("20261030_argos_v2_enterprise_authorizations.sql", "20261127_argos_domain_only.sql", "20261127_argos_domain_root_management.sql", "20261127_argos_domain_binding.sql", "20261127_argos_domain_operator.sql"):
-                db.execute(text((MIGRATIONS / name).read_text()))
+            for name in ("20261030_argos_v2_enterprise_authorizations.sql", "20261127_argos_domain_only.sql", "20261127_argos_domain_root_management.sql", "20261127_argos_domain_binding.sql", "20261127_argos_domain_operator.sql",
+                         "20261128_argos_fleet_analytics.sql", "20261130_argos_operator_access.sql"):
+                db.execute(text((MIGRATIONS / name).read_text().strip().removeprefix("BEGIN;").removesuffix("COMMIT;")))
             cls.admin_id, cls.customer_id = uuid4(), uuid4()
             db.execute(text("""
                 INSERT INTO users (id, name, email, password_hash, is_active, is_admin)
@@ -485,12 +486,20 @@ class PublicationContractTest(TestCase):
             db.execute(text(f'SET LOCAL search_path TO "{self.schema}"'))
             db.execute(text("""
                 INSERT INTO users (id, name, email, password_hash, is_active, is_admin, can_operate_argos_domains)
-                VALUES (:id, 'Operador', 'operador@example.com', 'mock', true, false, true)
-            """), {"id": operator})
+                VALUES (:id, 'Operador', 'operador@example.com', :password, true, false, true)
+            """), {"id": operator, "password": hash_password("current-fixture-password")})
         headers = self.authorization(operator)
         profile = self.client.get("/api/v1/auth/me", headers=headers).json()
         self.assertFalse(profile["is_admin"])
         self.assertTrue(profile["can_operate_argos_domains"])
+        changed = self.client.patch("/api/v1/client/profile/password", headers=headers, json={
+            "current_password": "current-fixture-password", "new_password": "new-fixture-password",
+        })
+        self.assertEqual(changed.status_code, 200, changed.text)
+        login = self.client.post("/api/v1/auth/login", json={
+            "email": "operador@example.com", "password": "new-fixture-password",
+        })
+        self.assertEqual(login.status_code, 200, login.text)
         self.assertEqual(self.client.get(BASE + "/publications", headers=headers).status_code, 200)
         for path in (BASE + "/roots", BASE + f"/roots/{ROOT}/capacity", "/api/v1/admin/argos/bms", "/api/v1/admin/argos/operations"):
             self.assertEqual(self.client.get(path, headers=headers).status_code, 403)
@@ -498,6 +507,20 @@ class PublicationContractTest(TestCase):
             BASE + f"/roots/{ROOT}/enable", headers=headers,
             json={"verified": True, "evidence_reference": "Comprovacao"},
         ).status_code, 403)
+
+        fleet = "/api/v1/admin/argos/fleet"
+        for path in ("/api/v1/admin/dashboard", "/api/v1/admin/users", "/api/v1/admin/settings",
+                     "/api/v1/client/dashboard", "/api/v1/client/profile"):
+            self.assertEqual(self.client.get(path, headers=headers).status_code, 403)
+        self.assertEqual(self.client.patch("/api/v1/admin/settings/profile", headers=headers,
+                                           json={"is_admin": True}).status_code, 403)
+        self.assertEqual(self.client.post(fleet + "/evidence", headers=headers, json={}).status_code, 403)
+        self.assertEqual(self.client.get(fleet + "/worker", headers=headers).status_code, 200)
+        started = self.client.post(fleet + "/audits", headers=headers)
+        self.assertEqual(started.status_code, 201, started.text)
+        shared = self.client.get(fleet + "/audits", headers=self.admin)
+        self.assertIn(started.json()["id"], {audit["id"] for audit in shared.json()})
+        self.assertEqual(self.client.get(fleet + "/audits/" + started.json()["id"], headers=headers).status_code, 200)
 
         path = BASE + "/publications"
         data = {
@@ -516,6 +539,12 @@ class PublicationContractTest(TestCase):
                 "operation_id": initial.json()["operation_id"],
             })
             self.assertEqual(allowed.status_code, 201, allowed.text)
+        with self.sessions.begin() as db:
+            db.execute(text(f'SET LOCAL search_path TO "{self.schema}"'))
+            tracked = db.execute(text("SELECT action FROM argos_operator_actions WHERE actor_id = :id"),
+                                 {"id": operator}).scalars().all()
+            self.assertEqual(set(tracked), {"FLEET_AUDIT_REQUESTED", "DOMAIN_RESERVED"})
+
 
     def test_two_operators_cannot_reserve_the_same_hostname(self):
         self.assert_concurrent_reservation("mesmo-host", "mesmo-host", external_occupied=0, conflict="ocupado")
