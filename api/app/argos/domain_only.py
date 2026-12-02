@@ -81,19 +81,566 @@ def page_tags(html):
     return parser.tags
 
 
+def _format_company_cnpj(value):
+    digits = re.sub(r"[^0-9]", "", str(value or ""))
+    if len(digits) != 14:
+        return escape(str(value or ""))
+    return (
+        f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/"
+        f"{digits[8:12]}-{digits[12:]}"
+    )
+
+
+def _default_company_html(company):
+    """Renderer institucional padrão do Argos Domain Only.
+
+    Usa somente dados empresariais realmente disponíveis.
+    Campos ausentes são omitidos; nenhum dado é inventado.
+    """
+
+    def field(name):
+        value = company.get(name)
+        if value is None:
+            return ""
+        return escape(str(value).strip())
+
+    razao = field("razao_social")
+    fantasia = field("nome_fantasia")
+    display_name = fantasia or razao
+
+    cnpj = _format_company_cnpj(company.get("cnpj"))
+    atividade = field("atividade_principal")
+    cnae = field("cnae_principal")
+    abertura = field("data_abertura")
+    situacao = field("situacao_cadastral")
+    natureza = field("natureza_juridica")
+
+    logradouro = field("logradouro")
+    numero = field("numero")
+    complemento = field("complemento")
+    bairro = field("bairro")
+    cidade = field("cidade")
+    estado = field("estado")
+    cep = field("cep")
+
+    words = re.findall(r"[A-Za-zÀ-ÿ0-9]+", display_name)
+    initials = "".join(word[0] for word in words[:2]).upper() or "BR"
+
+    location = ""
+    if cidade and estado:
+        location = f"{cidade} - {estado}"
+    elif cidade:
+        location = cidade
+    elif estado:
+        location = estado
+
+    address_parts = []
+
+    street = logradouro
+    if street and numero:
+        street += f", {numero}"
+    if street and complemento:
+        street += f" - {complemento}"
+    if street:
+        address_parts.append(street)
+
+    if bairro:
+        address_parts.append(bairro)
+
+    if location:
+        address_parts.append(location)
+
+    address = " — ".join(address_parts)
+
+    activity_label = atividade or "atividades empresariais"
+
+    location_card = ""
+    if address or cep:
+        location_card = f"""
+        <div class="location">
+          <div class="label">Localização</div>
+          {f'<div class="location-main">{address}</div>' if address else ''}
+          {f'<div class="muted small">CEP {cep}</div>' if cep else ''}
+        </div>
+        """
+
+    city_differential = (
+        f'<li><span></span>Atuação empresarial em {location}</li>'
+        if location else
+        '<li><span></span>Atuação empresarial e atendimento profissional</li>'
+    )
+
+    about_opening = (
+        f'Com registro desde <strong>{abertura}</strong>, '
+        if abertura else
+        ''
+    )
+
+    about_location = (
+        f', com atuação em <strong>{location}</strong>'
+        if location else
+        ''
+    )
+
+    service_code = (
+        f'<div class="service-code">CNAE {cnae}</div>'
+        if cnae else
+        ''
+    )
+
+    registration = [
+        ("Razão Social", razao),
+        ("CNPJ", cnpj),
+        ("Atividade Principal", atividade),
+        ("CNAE Principal", cnae),
+        ("Situação Cadastral", situacao),
+        ("Natureza Jurídica", natureza),
+        ("Data de Abertura", abertura),
+        ("Município/UF", location),
+        ("Endereço", address),
+        ("CEP", cep),
+    ]
+
+    registration_html = "".join(
+        f"""
+        <div class="info">
+          <div class="label">{label}</div>
+          <div class="value">{value}</div>
+        </div>
+        """
+        for label, value in registration
+        if value
+    )
+
+    styles = """
+    :root {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --card: #111111;
+      --card-2: #151515;
+      --border: #242424;
+      --text: #fafafa;
+      --muted: #a3a3a3;
+      --accent: #facc15;
+      --accent-hover: #eab308;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family:
+        Inter, ui-sans-serif, system-ui, -apple-system,
+        BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      width: min(1120px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(10,10,10,.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid #171717;
+    }
+
+    .nav {
+      min-height: 76px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .logo {
+      width: 46px;
+      height: 46px;
+      flex: 0 0 46px;
+      display: grid;
+      place-items: center;
+      border-radius: 13px;
+      background: var(--accent);
+      color: #090909;
+      font-weight: 900;
+    }
+
+    .brand-name {
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    nav {
+      display: flex;
+      gap: 24px;
+      color: #d4d4d4;
+      font-size: 14px;
+    }
+
+    nav a:hover { color: #fff; }
+
+    .hero {
+      padding: 76px 0 58px;
+      display: grid;
+      grid-template-columns: minmax(0,1.2fr) minmax(320px,.8fr);
+      gap: 44px;
+      align-items: start;
+    }
+
+    h1 {
+      margin: 0;
+      max-width: 760px;
+      font-size: clamp(42px, 6vw, 68px);
+      line-height: 1.03;
+      letter-spacing: -2.5px;
+    }
+
+    .accent { color: var(--accent); }
+
+    .lead {
+      margin: 26px 0 0;
+      max-width: 720px;
+      color: #c7c7c7;
+      font-size: 18px;
+      line-height: 1.7;
+    }
+
+    .actions {
+      margin-top: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      padding: 0 22px;
+      border-radius: 10px;
+      font-weight: 800;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #090909;
+    }
+
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: #181818;
+      border: 1px solid #2b2b2b;
+      color: #eee;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+    }
+
+    .difference-card { padding: 28px; }
+
+    .difference-card h2 {
+      margin: 0;
+      font-size: 19px;
+    }
+
+    .difference-card ul {
+      list-style: none;
+      padding: 0;
+      margin: 22px 0 0;
+      display: grid;
+      gap: 16px;
+      color: #dfdfdf;
+    }
+
+    .difference-card li {
+      display: flex;
+      gap: 12px;
+      line-height: 1.5;
+    }
+
+    .difference-card li span:first-child {
+      width: 7px;
+      height: 7px;
+      margin-top: 8px;
+      flex: 0 0 7px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .location {
+      margin-top: 26px;
+      padding-top: 22px;
+      border-top: 1px solid #282828;
+    }
+
+    .location-main {
+      margin-top: 6px;
+      line-height: 1.5;
+    }
+
+    section.content {
+      padding: 68px 0;
+    }
+
+    .section-card { padding: clamp(28px, 5vw, 48px); }
+
+    h2.section-title {
+      margin: 0;
+      font-size: clamp(30px, 4vw, 42px);
+      letter-spacing: -1.2px;
+    }
+
+    .section-copy {
+      margin: 20px 0 0;
+      max-width: 850px;
+      color: #c9c9c9;
+      line-height: 1.8;
+      font-size: 16px;
+    }
+
+    .section-copy strong { color: #fff; }
+
+    .service-grid {
+      margin-top: 30px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0,1fr));
+      gap: 18px;
+    }
+
+    .service {
+      padding: 26px;
+      min-height: 210px;
+    }
+
+    .service-code {
+      color: #737373;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .service h3 {
+      margin: 10px 0 0;
+      font-size: 20px;
+      line-height: 1.3;
+    }
+
+    .service p {
+      margin: 12px 0 0;
+      color: #a9a9a9;
+      line-height: 1.65;
+    }
+
+    .tag {
+      display: inline-block;
+      margin-top: 22px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid #2a2a2a;
+      background: #191919;
+      color: #cfcfcf;
+      font-size: 12px;
+    }
+
+    .info-grid {
+      margin-top: 32px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0,1fr));
+      gap: 26px 42px;
+    }
+
+    .label {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .value {
+      margin-top: 6px;
+      color: #f4f4f4;
+      font-weight: 650;
+      line-height: 1.45;
+    }
+
+    .muted { color: var(--muted); }
+    .small { margin-top: 5px; font-size: 13px; }
+
+    footer {
+      margin-top: 44px;
+      border-top: 1px solid #171717;
+    }
+
+    .footer {
+      min-height: 90px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      color: #737373;
+      font-size: 13px;
+    }
+
+    @media (max-width: 820px) {
+      nav { display: none; }
+
+      .hero {
+        grid-template-columns: 1fr;
+        padding-top: 52px;
+      }
+
+      h1 {
+        font-size: clamp(38px, 12vw, 56px);
+        letter-spacing: -1.8px;
+      }
+
+      .service-grid,
+      .info-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .footer {
+        padding: 26px 0;
+        align-items: flex-start;
+        flex-direction: column;
+      }
+    }
+    """
+
+    return (
+        '<!doctype html><html lang="pt-BR"><head>'
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>{display_name} — {activity_label}</title>'
+        f'<meta name="description" content="{display_name}. {activity_label}.">'
+        f'<style>{styles}</style>'
+        '</head><body>'
+
+        '<header><div class="container nav">'
+        '<div class="brand">'
+        f'<div class="logo">{initials}</div>'
+        '<div>'
+        f'<div class="brand-name">{display_name}</div>'
+        f'<div class="brand-meta">CNPJ {cnpj}'
+        f'{" — " + location if location else ""}</div>'
+        '</div></div>'
+        '<nav>'
+        '<a href="#sobre">Sobre</a>'
+        '<a href="#servicos">Serviços</a>'
+        '<a href="#registro">Registro</a>'
+        '</nav>'
+        '</div></header>'
+
+        '<main>'
+
+        '<section class="container hero">'
+        '<div>'
+        '<h1>Atuação profissional em '
+        f'<span class="accent">{activity_label.lower()}</span></h1>'
+        '<p class="lead">'
+        f'{display_name} atua no segmento de {activity_label}'
+        f'{" em " + location if location else ""}, '
+        'com apresentação institucional clara e informações empresariais verificáveis.'
+        '</p>'
+        '<div class="actions">'
+        '<a class="btn btn-primary" href="#servicos">Conheça nossa atuação</a>'
+        '<a class="btn btn-secondary" href="#registro">Informações da empresa</a>'
+        '</div>'
+        '</div>'
+
+        '<div class="card difference-card">'
+        '<h2>Nossos Diferenciais</h2>'
+        '<ul>'
+        '<li><span></span>Atendimento profissional e organizado</li>'
+        '<li><span></span>Compromisso com qualidade e clareza</li>'
+        '<li><span></span>Atuação focada no segmento empresarial</li>'
+        f'{city_differential}'
+        '</ul>'
+        f'{location_card}'
+        '</div>'
+        '</section>'
+
+        '<section id="sobre" class="content">'
+        '<div class="container">'
+        '<div class="card section-card">'
+        '<h2 class="section-title">Sobre a empresa</h2>'
+        '<p class="section-copy">'
+        f'{about_opening}a empresa <strong>{razao}</strong> '
+        f'atua no segmento de <strong>{activity_label}</strong>'
+        f'{about_location}. '
+        'Esta página reúne informações institucionais e cadastrais da empresa.'
+        '</p>'
+        '</div></div>'
+        '</section>'
+
+        '<section id="servicos" class="content">'
+        '<div class="container">'
+        '<h2 class="section-title">Serviços</h2>'
+        '<p class="section-copy">'
+        'Confira a principal área de atuação registrada para a empresa.'
+        '</p>'
+        '<div class="service-grid">'
+        '<article class="card service">'
+        f'{service_code}'
+        f'<h3>{activity_label}</h3>'
+        f'<p>{activity_label}</p>'
+        '<span class="tag">Atividade principal</span>'
+        '</article>'
+        '</div></div>'
+        '</section>'
+
+        '<section id="registro" class="content">'
+        '<div class="container">'
+        '<div class="card section-card">'
+        '<h2 class="section-title">Informações de Registro</h2>'
+        f'<div class="info-grid">{registration_html}</div>'
+        '</div></div>'
+        '</section>'
+
+        '</main>'
+
+        '<footer>'
+        '<div class="container footer">'
+        f'<div>© {display_name} — CNPJ {cnpj}</div>'
+        f'<div>{location or "Informações institucionais"}</div>'
+        '</div>'
+        '</footer>'
+
+        '</body></html>'
+    )
+
+
 def build_html(company, uploaded, raw_meta, publication_id):
     value = _extract_token(raw_meta) if raw_meta else None
     if uploaded is None:
-        name = escape(company["razao_social"])
-        cnpj = escape(company["cnpj"])
-        activity = escape(company.get("atividade_principal") or "")
-        uploaded = (
-            '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{name}</title></head><body><main><h1>{name}</h1>"
-            f"<p>CNPJ {cnpj}</p>" + (f"<p>{activity}</p>" if activity else "")
-            + "</main></body></html>"
-        )
+        uploaded = _default_company_html(company)
     match = HEAD_END.search(uploaded)
     if not match:
         raise ValueError("O HTML precisa conter uma seção head.")
