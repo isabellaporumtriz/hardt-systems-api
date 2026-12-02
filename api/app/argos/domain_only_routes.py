@@ -46,9 +46,83 @@ POOL_CONFIG = Path(__file__).resolve().parents[2] / "ops/argos_domain_autopilot/
 
 class Company(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    cnpj: str = Field(min_length=14, max_length=18, pattern=r"^[0-9./-]+$")
-    razao_social: str = Field(min_length=2, max_length=180)
-    atividade_principal: str = Field(default="", max_length=500)
+
+    # Identificação
+    cnpj: str = Field(
+        min_length=14,
+        max_length=18,
+        pattern=r"^[0-9./-]+$",
+    )
+    razao_social: str = Field(
+        min_length=2,
+        max_length=180,
+    )
+    nome_fantasia: str = Field(
+        default="",
+        max_length=180,
+    )
+
+    # Registro empresarial
+    data_abertura: str = Field(
+        default="",
+        max_length=30,
+    )
+    situacao_cadastral: str = Field(
+        default="",
+        max_length=100,
+    )
+    cnae_principal: str = Field(
+        default="",
+        max_length=30,
+    )
+    atividade_principal: str = Field(
+        default="",
+        max_length=500,
+    )
+    natureza_juridica: str = Field(
+        default="",
+        max_length=300,
+    )
+
+    # Endereço
+    logradouro: str = Field(
+        default="",
+        max_length=250,
+    )
+    numero: str = Field(
+        default="",
+        max_length=50,
+    )
+    complemento: str = Field(
+        default="",
+        max_length=200,
+    )
+    bairro: str = Field(
+        default="",
+        max_length=150,
+    )
+    cidade: str = Field(
+        default="",
+        max_length=150,
+    )
+    estado: str = Field(
+        default="",
+        max_length=10,
+    )
+    cep: str = Field(
+        default="",
+        max_length=20,
+    )
+
+    # Contato vindo do cartão CNPJ
+    email: str = Field(
+        default="",
+        max_length=254,
+    )
+    telefone: str = Field(
+        default="",
+        max_length=100,
+    )
 
 
 class NewPublication(BaseModel):
