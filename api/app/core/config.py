@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    hardt_store_admin_url: str = ""
+    hardt_store_admin_read_token: SecretStr | None = None
 
     asaas_environment: str = "sandbox"
     asaas_base_url: str = "https://api-sandbox.asaas.com/v3"

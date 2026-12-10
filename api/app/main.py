@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 from app.admin.routes import router as admin_router
+from app.store_admin.routes import router as hardt_store_admin_router
 from app.core.config import settings
 from app.central_bms.queue import lifespan as central_bms_lifespan
 from app.central_bms.routes import router as central_bms_router
@@ -95,6 +96,8 @@ app.include_router(
     users_router,
     prefix="/api/v1",
 )
+
+app.include_router(hardt_store_admin_router, prefix="/api/v1")
 
 app.include_router(
     admin_router,

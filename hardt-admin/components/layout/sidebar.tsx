@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/components/providers/auth-provider";
 
 
 const items = [
@@ -55,6 +56,7 @@ const items = [
     title: "Argos",
     href: "/argos",
   },
+  { icon: Package, title: "Hardt Store", href: "/hardt-store", adminOnly: true },
   {
     icon: Settings,
     title: "Configurações",
@@ -80,6 +82,7 @@ function isRouteActive(
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { user } = useAuth();
 
   return (
     <aside className="flex h-screen w-72 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
@@ -103,7 +106,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-4 py-6">
-        {items.map((item) => {
+        {items.filter(item => !item.adminOnly || user?.is_admin).map((item) => {
           const active = isRouteActive(
             pathname,
             item.href,
