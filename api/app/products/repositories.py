@@ -15,6 +15,8 @@ def create_product(
     version: str,
     price,
     is_active: bool,
+    business_unit: str = "hardt_systems",
+    delivery_type: str = "inventory",
 ) -> Product:
     product = Product(
         name=name,
@@ -23,6 +25,8 @@ def create_product(
         version=version,
         price=price,
         is_active=is_active,
+        business_unit=business_unit,
+        delivery_type=delivery_type,
     )
 
     db.add(product)
